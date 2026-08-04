@@ -1,0 +1,135 @@
+<!doctype html>
+<!--
+  コフォリアビルダー OGP カード原版 (1200×630)。
+  headless Chrome で 1200×630 スクショして public/og.png を生成する（scripts/generate-og.mjs）。
+  デザインは製品固有のモチーフ「探索者票（ドシエ）＋朱の印章 → コマ搬出」に準拠。
+  配色は app/globals.css の dark テーマ（oxblood seal / absinthe / dark document）から取る。
+-->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        --bg: #101318;
+        --surface: #171a20;
+        --paper-2: #1e222a;
+        --ink: #e9ecf0;
+        --muted: #8a939e;
+        --line: #2a2f37;
+        --accent-oxblood: #d65650;
+        --seal-fill: #7c1d1a;
+        --absinthe: #a9cc5a;
+        --seal-ink: #f3e9e6;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1200px; height: 630px; }
+      body {
+        font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+        background:
+          radial-gradient(1100px 700px at 82% -8%, #1c2733 0%, transparent 60%),
+          linear-gradient(180deg, #12161c, var(--bg));
+        color: var(--ink);
+        position: relative;
+        overflow: hidden;
+      }
+      /* 罫線紙のテクスチャ（探索者票の帳票感） */
+      .grid {
+        position: absolute; inset: 0;
+        background-image: repeating-linear-gradient(180deg, transparent 0 43px, rgba(138,147,158,0.06) 43px 44px);
+        mask-image: linear-gradient(180deg, transparent, #000 12%, #000 88%, transparent);
+      }
+      .frame { position: absolute; inset: 38px; border: 2px solid var(--line); border-radius: 22px; }
+      .frame::after {
+        content: ""; position: absolute; inset: 7px; border: 1px solid rgba(214,86,80,0.28); border-radius: 16px;
+      }
+      .wrap { position: absolute; inset: 38px; padding: 46px 62px 44px; display: flex; flex-direction: column; justify-content: space-between; }
+
+      .top { display: flex; align-items: center; gap: 20px; }
+      .mark {
+        width: 66px; height: 66px; border-radius: 50%;
+        background: radial-gradient(circle at 38% 34%, #9a2521, var(--seal-fill) 70%);
+        color: var(--seal-ink);
+        display: flex; align-items: center; justify-content: center;
+        font-size: 34px; font-weight: 900; letter-spacing: 0.02em;
+        box-shadow: inset 0 0 0 3px rgba(243,233,230,0.28), 0 6px 20px rgba(124,29,26,0.45);
+        transform: rotate(-6deg);
+      }
+      .brandline { display: flex; flex-direction: column; gap: 4px; }
+      .kicker { font-size: 21px; font-weight: 800; letter-spacing: 0.16em; color: var(--absinthe); }
+      .brand { font-size: 30px; font-weight: 900; color: var(--ink); letter-spacing: 0.03em; }
+
+      .head { margin-top: 8px; }
+      .title { font-size: 66px; font-weight: 900; line-height: 1.12; letter-spacing: 0.005em; }
+      .title .hl { color: var(--accent-oxblood); }
+      .sub { margin-top: 20px; font-size: 25px; font-weight: 600; color: var(--muted); line-height: 1.5; max-width: 940px; }
+
+      /* 8 能力の帳票行（探索者票の抜き刷り） */
+      .abils { display: flex; gap: 12px; margin-top: 8px; }
+      .chip {
+        flex: 1; background: var(--paper-2); border: 1px solid var(--line);
+        border-radius: 11px; padding: 12px 6px 11px; text-align: center;
+      }
+      .chip .k {
+        font-family: "Courier New", ui-monospace, monospace;
+        font-size: 20px; font-weight: 800; letter-spacing: 0.08em; color: var(--absinthe);
+      }
+      .chip .v {
+        font-family: "Courier New", ui-monospace, monospace;
+        font-size: 30px; font-weight: 900; color: var(--ink); margin-top: 3px;
+      }
+
+      .foot { display: flex; align-items: center; justify-content: space-between; }
+      .flow { display: flex; align-items: center; gap: 16px; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 10px;
+        background: var(--surface); border: 1px solid var(--line);
+        border-radius: 999px; padding: 12px 22px; font-size: 24px; font-weight: 800; color: var(--ink);
+      }
+      .pill .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--absinthe); }
+      .pill.koma { border-color: rgba(169,204,90,0.5); }
+      .arrow { color: var(--accent-oxblood); font-size: 40px; font-weight: 900; }
+      .badge {
+        font-size: 21px; font-weight: 800; color: var(--seal-ink);
+        background: var(--seal-fill); border-radius: 10px; padding: 10px 18px; letter-spacing: 0.04em;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+    <div class="frame"></div>
+    <div class="wrap">
+      <div class="top">
+        <div class="mark">印</div>
+        <div class="brandline">
+          <div class="kicker">CoC 6版 → ココフォリア</div>
+          <div class="brand">コフォリアビルダー</div>
+        </div>
+      </div>
+
+      <div class="head">
+        <div class="title">探索者を作って、<span class="hl">コマで搬出。</span></div>
+        <div class="sub">クトゥルフ神話TRPGの探索者をブラウザで組み、<br />ココフォリアのコマ形式でコピー。手入力ゼロで卓へ。</div>
+      </div>
+
+      <div class="abils">
+        <div class="chip"><div class="k">STR</div><div class="v">13</div></div>
+        <div class="chip"><div class="k">CON</div><div class="v">12</div></div>
+        <div class="chip"><div class="k">POW</div><div class="v">15</div></div>
+        <div class="chip"><div class="k">DEX</div><div class="v">11</div></div>
+        <div class="chip"><div class="k">APP</div><div class="v">10</div></div>
+        <div class="chip"><div class="k">SIZ</div><div class="v">14</div></div>
+        <div class="chip"><div class="k">INT</div><div class="v">16</div></div>
+        <div class="chip"><div class="k">EDU</div><div class="v">17</div></div>
+      </div>
+
+      <div class="foot">
+        <div class="flow">
+          <span class="pill"><span class="dot"></span>探索者票</span>
+          <span class="arrow">→</span>
+          <span class="pill koma">〔コマ〕を貼付</span>
+        </div>
+        <div class="badge">ブラウザ内・無料</div>
+      </div>
+    </div>
+  </body>
+</html>
