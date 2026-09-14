@@ -34,6 +34,23 @@ export const metadata: Metadata = {
   },
 };
 
+/**
+ * 構造化データ。検索結果に「ブラウザで動く無料ツール」であることを機械可読で伝える。
+ * 表示側の文言（title / description）と同じ定数から組み、食い違いが起きないようにする。
+ */
+const structuredData = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "コフォリアビルダー",
+  description,
+  url: absoluteUrl("/"),
+  applicationCategory: "UtilitiesApplication",
+  operatingSystem: "Web",
+  inLanguage: "ja",
+};
+// 価格は宣言しない。offers / isAccessibleForFree を書くと、将来の提供形態を
+// 機械可読で断定することになり、変わった時に黙って嘘になる。
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ja">
@@ -43,6 +60,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem("cocofolia:theme");if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}catch(e){}})();`,
           }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
         />
         <a className="skip-link" href="#main">
           本文へスキップ
