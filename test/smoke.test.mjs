@@ -5,6 +5,17 @@ import assert from "node:assert/strict";
 
 import { deriveStats, damageBonus, skillTotal } from "../app/lib/coc6.mjs";
 import { buildKoma } from "../app/lib/cocofolia.mjs";
+import {
+  VAULT_CAPACITY,
+  entryLabel,
+  findEntry,
+  formatSavedAt,
+  isVaultFull,
+  parseVault,
+  removeEntry,
+  serializeVault,
+  upsertEntry,
+} from "../app/lib/vault.mjs";
 
 /** 8能力を一括で埋めるヘルパー（未指定は 10）。 */
 function ab(overrides = {}) {
@@ -128,4 +139,132 @@ test("buildKoma: 形・status/params・initiative・ミニファイ整合", () =
   // commands は文字列内に CRLF を持つ（貼り付け時に複数行のダイスコマンドになる）
   assert.ok(koma.data.commands.includes("\r\n"), "commands は CRLF 区切り");
   assert.ok(koma.data.commands.includes("【SAN値チェック】"));
+});
+
+/* ----------------------------------------- 5. 保管庫（端末内の控え棚） */
+
+/** 控え1件分のヘルパー。state は「探索者の状態らしさ」を満たす最小形。 */
+function entry(id, name = id, state = { profile: { name } }) {
+  return { id, name, savedAt: "2026-09-14T12:34:00.000Z", state };
+}
+
+/** 満杯の棚（VAULT_CAPACITY 件）。 */
+const fullShelf = () =>
+  Array.from({ length: VAULT_CAPACITY }, (_, i) => entry(`e${i}`));
+
+test("空の棚に収めると1件増える", () => {
+  const res = upsertEntry([], entry("a"));
+  assert.equal(res.ok, true);
+  assert.equal(res.entries.length, 1);
+  assert.equal(res.entries[0].id, "a");
+});
+
+test("同じ id は追加ではなく差し替えになる", () => {
+  const first = upsertEntry([], entry("a", "旧名")).entries;
+  const res = upsertEntry(first, entry("a", "新名"));
+  assert.equal(res.ok, true);
+  assert.equal(res.entries.length, 1);
+  assert.equal(res.entries[0].name, "新名");
+});
+
+test(`満杯(${VAULT_CAPACITY}件)への新規追加は拒否され棚は変わらない`, () => {
+  const shelf = fullShelf();
+  const res = upsertEntry(shelf, entry("new"));
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "full");
+  assert.equal(res.entries.length, VAULT_CAPACITY);
+  assert.equal(findEntry(res.entries, "new"), null);
+});
+
+test("満杯でも既存 id の差し替えは通る（枠を増やさない）", () => {
+  const shelf = fullShelf();
+  const res = upsertEntry(shelf, entry("e1", "差し替え後"));
+  assert.equal(res.ok, true);
+  assert.equal(res.entries.length, VAULT_CAPACITY);
+  assert.equal(findEntry(res.entries, "e1").name, "差し替え後");
+});
+
+test("収容数は引数で変えられる（将来の解凍で既存呼び出しを壊さない）", () => {
+  const shelf = fullShelf();
+  assert.equal(isVaultFull(shelf, VAULT_CAPACITY + 1), false);
+  const res = upsertEntry(shelf, entry("new"), VAULT_CAPACITY + 1);
+  assert.equal(res.ok, true);
+  assert.equal(res.entries.length, VAULT_CAPACITY + 1);
+});
+
+test("isVaultFull は収容数に達したときだけ true", () => {
+  assert.equal(isVaultFull([]), false);
+  assert.equal(isVaultFull(fullShelf()), true);
+});
+
+test("removeEntry は該当 id だけ外し、無い id では何も壊さない", () => {
+  const shelf = fullShelf();
+  assert.equal(removeEntry(shelf, "e1").length, VAULT_CAPACITY - 1);
+  assert.equal(findEntry(removeEntry(shelf, "e1"), "e1"), null);
+  assert.equal(removeEntry(shelf, "無い").length, VAULT_CAPACITY);
+});
+
+test("直列化して読み戻すと同じ棚になる", () => {
+  const shelf = fullShelf();
+  assert.deepEqual(parseVault(serializeVault(shelf)), shelf);
+});
+
+test("壊れた保存・null・想定外の形は空の棚として読む（画面を落とさない）", () => {
+  assert.deepEqual(parseVault(null), []);
+  assert.deepEqual(parseVault("{"), []);
+  assert.deepEqual(parseVault("[]"), []);
+  assert.deepEqual(parseVault('{"v":1}'), []);
+  assert.deepEqual(parseVault('{"v":1,"entries":"x"}'), []);
+});
+
+test("id・state を欠く控え、探索者の形をしていない state は読み飛ばす", () => {
+  const json = JSON.stringify({
+    v: 1,
+    entries: [
+      { name: "id無し", state: { profile: {} } },
+      { id: "state無し", name: "x" },
+      { id: "空state", name: "y", state: {} },
+      { id: "ok", name: "正常", savedAt: "", state: { profile: {} } },
+    ],
+  });
+  const out = parseVault(json);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, "ok");
+});
+
+test("収容数を超える保存が残っていても読み出しでは捨てない", () => {
+  // 捨ててから書き戻すと、上限が変わった将来に控えが黙って消える。
+  const over = Array.from({ length: VAULT_CAPACITY + 2 }, (_, i) =>
+    entry(`x${i}`),
+  );
+  assert.equal(parseVault(serializeVault(over)).length, VAULT_CAPACITY + 2);
+});
+
+test("同じ id が二重に残っていても棚には1件だけ載る", () => {
+  const json = serializeVault([entry("dup", "一"), entry("dup", "二")]);
+  const out = parseVault(json);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].name, "一");
+});
+
+test("表示名は無名・空白のみでも文面が崩れない", () => {
+  assert.equal(entryLabel(entry("a", "西野")), "西野");
+  assert.equal(entryLabel(entry("a", "   ")), "名も無き調書");
+  assert.equal(entryLabel(entry("a", "")), "名も無き調書");
+});
+
+test("収蔵日時は環境のロケール設定に依らず同じ並びで出る", () => {
+  // 端末時刻での表示が仕様。ローカル時刻から作った ISO を読み戻して確かめる。
+  const d = new Date(2026, 8, 14, 9, 5);
+  assert.equal(formatSavedAt(d.toISOString()), "2026.09.14 09:05");
+  // 月・日・時・分はいずれも2桁に揃える。
+  const d2 = new Date(2026, 10, 3, 18, 42);
+  assert.equal(formatSavedAt(d2.toISOString()), "2026.11.03 18:42");
+});
+
+test("空・不正な日時は表示しない（空文字）", () => {
+  assert.equal(formatSavedAt(""), "");
+  assert.equal(formatSavedAt("ではない"), "");
+  assert.equal(formatSavedAt(undefined), "");
+  assert.equal(formatSavedAt(null), "");
 });

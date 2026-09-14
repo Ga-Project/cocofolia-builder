@@ -5,18 +5,34 @@ import { ABILITIES, rollAbility } from "./lib/coc6.mjs";
 import type { AbilityKey } from "./lib/coc6.mjs";
 import { buildKoma } from "./lib/cocofolia.mjs";
 import {
+  DEFAULT_COLOR,
   STORAGE_KEY,
   THEME_KEY,
   computeSheet,
   exportSkills,
+  fromUnknown,
   initialState,
   parse,
   serialize,
 } from "./lib/investigator";
 import type { InvestigatorState, Profile } from "./lib/investigator";
+import {
+  VAULT_CAPACITY,
+  VAULT_KEY,
+  entryLabel,
+  findEntry,
+  parseVault,
+  removeEntry,
+  serializeVault,
+  upsertEntry,
+} from "./lib/vault.mjs";
+import type { VaultEntry } from "./lib/vault.mjs";
 import AbilitySection from "./components/AbilitySection";
 import SkillSection from "./components/SkillSection";
 import ProfileSection from "./components/ProfileSection";
+import VaultSection from "./components/VaultSection";
+import ConfirmDialog from "./components/ConfirmDialog";
+import type { ConfirmRequest } from "./components/ConfirmDialog";
 import EvidenceCard from "./components/EvidenceCard";
 import {
   IndexTabs,
@@ -35,12 +51,37 @@ const INDEX_ITEMS: IndexItem[] = [
   { id: "skills", label: "技能" },
   { id: "profile", label: "プロフィール" },
   { id: "export", label: "書き出し" },
+  { id: "vault", label: "保管庫" },
 ];
 
 /** 数値入力を数字のみ・最大3桁に整える。 */
 const sanitizeNum = (v: string) => v.replace(/[^0-9]/g, "").slice(0, 3);
 
 const COPY_LABEL = "ココフォリアにコピー";
+// §04 の搬出ゲートと同じ条件（署名の有無）なので、語彙も揃える。
+const UNSIGNED_STORE_REASON = "未署名のため保管不可（探索者名を入力してください）";
+// 満杯の言い回しは画面とトーストで同じものを使う。
+const FULL_REASON = "保管庫が満杯です（差し替えるか破棄してください）";
+
+/** 白紙の調書か（＝取り出しで失うものが無いか）。 */
+function isPristine(state: InvestigatorState): boolean {
+  const p = state.profile;
+  if (p.name || p.occupation || p.age || p.gender) return false;
+  // 色だけ変えた状態も「手を入れた」に数える（黙って捨てない）。
+  if (p.color !== DEFAULT_COLOR) return false;
+  if (Object.values(state.abilities).some((v) => v !== "")) return false;
+  return [state.bases, state.occ, state.interest].every((m) =>
+    Object.values(m).every((v) => v === ""),
+  );
+}
+
+/** 控えの識別子。crypto が無い環境でも衝突しにくい値に落とす。 */
+function newVaultId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 const UNSIGNED_REASON = "未署名のため搬出不可（探索者名を入力してください）";
 const ABILITIES_REASON = "能力値が未入力です（8能力すべてを入力してください）";
 
@@ -53,9 +94,15 @@ export default function Home() {
   const [toast, setToast] = useState<ToastData | null>(null);
   const [shakeMeter, setShakeMeter] = useState<"occ" | "interest" | null>(null);
   const [manualCopy, setManualCopy] = useState<string | null>(null);
+  const [vault, setVault] = useState<VaultEntry[]>([]);
+  const [vaultReady, setVaultReady] = useState(false);
+  const [storageBlocked, setStorageBlocked] = useState(false);
+  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
   const [active, setActive] = useState("abilities");
   const [sheetOpen, setSheetOpen] = useState(false);
   const manualRef = useRef<HTMLTextAreaElement>(null);
+  // 控えを破棄すると its <li> ごと消えるので、フォーカスをここへ戻す。
+  const storeBtnRef = useRef<HTMLButtonElement>(null);
 
   const sheet = useMemo(() => computeSheet(state), [state]);
 
@@ -67,9 +114,13 @@ export default function Home() {
         setState(stored);
         setRestored(true);
       }
+      setVault(parseVault(localStorage.getItem(VAULT_KEY)));
     } catch {
-      /* localStorage が使えない環境では復元しないだけ */
+      // localStorage 自体が使えない（プライベートブラウズ・保存の全面ブロック等）。
+      // 復元しないだけでなく、保管庫は「残せる」と約束できないので明示する。
+      setStorageBlocked(true);
     }
+    setVaultReady(true);
     const attr = document.documentElement.getAttribute("data-theme");
     if (attr === "light" || attr === "dark") {
       setTheme(attr);
@@ -183,23 +234,164 @@ export default function Home() {
   }, []);
 
   const handleDiscard = useCallback(() => {
-    if (
-      !window.confirm(
-        "現在の調書を破棄して新規作成しますか？ この操作は取り消せません。",
-      )
-    )
-      return;
-    setState(initialState());
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* 消せなくても状態は初期化済み */
-    }
-    setRestored(false);
-    setCopied(false);
-    setManualCopy(null);
-    setToast({ glyph: "◌", title: "新しい調書を作成しました" });
+    setConfirmReq({
+      title: "現在の調書を破棄しますか",
+      body: "いま開いている調書を捨てて新規に作り直します。この操作は取り消せません。",
+      confirmLabel: "破棄する",
+      onConfirm: () => {
+        setState(initialState());
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          /* 消せなくても状態は初期化済み */
+        }
+        setRestored(false);
+        setCopied(false);
+        setManualCopy(null);
+        setToast({ glyph: "◌", title: "新しい調書を作成しました" });
+      },
+    });
   }, []);
+
+  /* -------- 保管庫（端末内の控え棚） -------- */
+
+  // 棚の変更は利用者の明示操作なので、作成中の調書と違って即座に書き出す。
+  // 書けたかどうかを返す：書けていないのに「保管しました」と伝えないため。
+  const persistVault = useCallback((next: VaultEntry[]) => {
+    setVault(next);
+    try {
+      localStorage.setItem(VAULT_KEY, serializeVault(next));
+      return true;
+    } catch {
+      // 保存不可・容量超過。当セッションの棚は操作できるが、次回は残らない。
+      setStorageBlocked(true);
+      return false;
+    }
+  }, []);
+
+  /** 書けた／書けなかったを同じ語彙で伝える（成功を騙らない）。 */
+  const reportPersist = useCallback((ok: boolean, doneTitle: string) => {
+    setToast(
+      ok
+        ? { glyph: "✓", title: doneTitle }
+        : {
+            glyph: "⚠",
+            title: "この端末に保存できませんでした",
+            // 原因は断定しない（保存の拒否と容量不足を区別できない）。
+            // 失敗の結果も方向を決めつけず「元に戻る」と言う（収めた控えは
+            // 残らないし、破棄した控えは戻ってくる）。
+            sub: "棚の変更はこのタブを閉じると元に戻ります",
+          },
+    );
+  }, []);
+
+  // 現在の調書を棚に置ける形へ複写する。React の状態と参照を切るため
+  // 直列化を一度通す（後から調書を編集しても控えが道連れにならない）。
+  const snapshot = useCallback(
+    (id: string): VaultEntry => ({
+      id,
+      name: state.profile.name.trim(),
+      savedAt: new Date().toISOString(),
+      state: JSON.parse(serialize(state)) as Record<string, unknown>,
+    }),
+    [state],
+  );
+
+  const handleStore = useCallback(() => {
+    if (!sheet.signed) {
+      setToast({ glyph: "⚠", title: UNSIGNED_STORE_REASON });
+      return;
+    }
+    const res = upsertEntry(vault, snapshot(newVaultId()), VAULT_CAPACITY);
+    if (!res.ok) {
+      setToast({ glyph: "⚠", title: FULL_REASON });
+      return;
+    }
+    reportPersist(persistVault(res.entries), "調書を保管しました");
+  }, [sheet.signed, vault, snapshot, persistVault, reportPersist]);
+
+  const handleRecall = useCallback(
+    (id: string) => {
+      const entry = findEntry(vault, id);
+      if (!entry) return;
+      const recalled = fromUnknown(entry.state);
+      // 形は控えでも中身が空なら取り出さない。素通しすると、同意済みの確認を
+      // 経て現在の作業が白紙で上書きされる。
+      if (!recalled || isPristine(recalled)) {
+        setToast({
+          glyph: "⚠",
+          title: "控えを読み出せませんでした",
+          sub: "保存が壊れている可能性があります",
+        });
+        return;
+      }
+      const label = entryLabel(entry);
+      const apply = () => {
+        setState(recalled);
+        setRestored(false);
+        setManualCopy(null);
+        setToast({ glyph: "◎", title: `「${label}」を取り出しました` });
+      };
+      // 現在の調書が白紙なら失うものが無い＝確認で邪魔をしない。
+      if (isPristine(state)) {
+        apply();
+        return;
+      }
+      setConfirmReq({
+        title: `「${label}」を取り出しますか`,
+        body: "いま開いている調書は置き換わります。保管していない変更は戻せません。",
+        confirmLabel: "取り出す",
+        onConfirm: apply,
+      });
+    },
+    [vault, state],
+  );
+
+  const handleReplaceEntry = useCallback(
+    (id: string) => {
+      const entry = findEntry(vault, id);
+      if (!entry) return;
+      if (!sheet.signed) {
+        setToast({ glyph: "⚠", title: UNSIGNED_STORE_REASON });
+        return;
+      }
+      const label = entryLabel(entry);
+      setConfirmReq({
+        title: `「${label}」を差し替えますか`,
+        body: "棚の控えを、いま開いている調書で上書きします。元の控えは戻せません。",
+        confirmLabel: "差し替える",
+        onConfirm: () => {
+          const res = upsertEntry(vault, snapshot(id), VAULT_CAPACITY);
+          if (!res.ok) {
+            setToast({ glyph: "⚠", title: FULL_REASON });
+            return;
+          }
+          reportPersist(persistVault(res.entries), "控えを差し替えました");
+        },
+      });
+    },
+    [vault, sheet.signed, snapshot, persistVault, reportPersist],
+  );
+
+  const handleDiscardEntry = useCallback(
+    (id: string) => {
+      const entry = findEntry(vault, id);
+      if (!entry) return;
+      const label = entryLabel(entry);
+      setConfirmReq({
+        title: `「${label}」を破棄しますか`,
+        body: "棚から取り除きます。この操作は取り消せません。",
+        confirmLabel: "破棄する",
+        onConfirm: () => {
+          const ok = persistVault(removeEntry(vault, id));
+          // 破棄した棚ごと消えるため、フォーカスが body へ落ちないよう戻す。
+          storeBtnRef.current?.focus();
+          reportPersist(ok, "控えを破棄しました");
+        },
+      });
+    },
+    [vault, persistVault, reportPersist],
+  );
 
   const handleCopy = useCallback(async () => {
     // 静的ブロッカー（未署名 / 能力値未入力）はボタンが aria-disabled＋理由表示なので何もしない
@@ -339,6 +531,20 @@ export default function Home() {
               </div>
             ) : null}
           </SectionFrame>
+
+          <VaultSection
+            ref={storeBtnRef}
+            entries={vault}
+            ready={vaultReady}
+            storageBlocked={storageBlocked}
+            onStore={handleStore}
+            onRecall={handleRecall}
+            onReplace={handleReplaceEntry}
+            onDiscard={handleDiscardEntry}
+            canStore={sheet.signed}
+            storeBlockReason={UNSIGNED_STORE_REASON}
+            fullReason={FULL_REASON}
+          />
         </main>
 
         <aside className="rail" aria-label="コマ・プレビューと書き出し">
@@ -405,6 +611,11 @@ export default function Home() {
           ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        request={confirmReq}
+        onClose={() => setConfirmReq(null)}
+      />
 
       <Toast data={toast} />
 

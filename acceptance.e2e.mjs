@@ -1,7 +1,7 @@
 /**
  * コフォリアビルダー 受入E2E — コンソール check_items の機械実行版。
  * キーは check_items.key と一致させること（build-investigator / copy-koma /
- * restore-autosave / over-budget-warns）。
+ * restore-autosave / over-budget-warns / vault-keeps-three）。
  *
  * 方針: 実装内部を覗かず、利用者と同じ操作だけで判定する。
  */
@@ -111,6 +111,48 @@ export const items = {
     await h.expectText("職業P");
     h.note("職業P予算0に10割り振り→配分超過を文言で警告");
   },
+
+  /** 保管庫: 控えを収めると再読み込み後も残り、収容数を超えて収められない */
+  "vault-keeps-three": async (h) => {
+    // 単体テストでは原理的に確かめられない「収める→リロード→残っている」を見る。
+    const store = async (name) => {
+      await h.fill(NAME, name);
+      await fillAbilities(h, SAMPLE);
+      await h.wait(200);
+      await h.clickText("現在の調書を収める");
+      await h.wait(300);
+    };
+
+    await h.goto("/");
+    await store("保管 一郎");
+    await h.expectText("保管しました");
+
+    // 再読み込みしても棚に残っている（＝端末に保存されている）。
+    await h.goto("/");
+    await h.wait(400);
+    await h.expectText("保管 一郎");
+
+    // 収容数まで埋める。
+    await store("保管 二郎");
+    await store("保管 三郎");
+    await h.wait(300);
+
+    // 4通目は収められず、理由が画面に出る（黙って落とさない）。
+    await h.fill(NAME, "保管 四郎");
+    await h.wait(200);
+    await h.clickText("現在の調書を収める");
+    await h.wait(300);
+    await h.expectText("満杯");
+
+    const shelved = await h.page.evaluate(() => {
+      const raw = localStorage.getItem("cocofolia:vault");
+      return raw ? JSON.parse(raw).entries.length : 0;
+    });
+    if (shelved !== 3) {
+      throw new Error(`棚に残った控えが3通ではない（${shelved}通）`);
+    }
+    h.note("収める→再読込で残存・4通目は満杯として拒否・保存は3通");
+  },
 };
 
 /**
@@ -127,6 +169,17 @@ export const designStates = {
     await h.fill("#occ-11", "60"); // 目星などに職業Pを割り振る
     await h.fill("#occ-9", "40");
     await h.wait(300);
+  },
+  "vault-filled": async (h) => {
+    await h.goto("/");
+    for (const name of ["阿藤 快", "赤峰 律"]) {
+      await h.fill(NAME, name);
+      await fillAbilities(h, SAMPLE);
+      await h.wait(200);
+      await h.clickText("現在の調書を収める");
+      await h.wait(300);
+    }
+    await h.wait(200);
   },
   dark: async (h) => {
     await h.goto("/");

@@ -225,15 +225,8 @@ function parseAbilities(v: unknown): AbilityStrMap {
   return out;
 }
 
-/** 保存文字列を状態へ。壊れていれば null（＝復元しない）。 */
-export function parse(json: string | null): InvestigatorState | null {
-  if (!json) return null;
-  let data: unknown;
-  try {
-    data = JSON.parse(json);
-  } catch {
-    return null;
-  }
+/** 任意の値を状態へ。形が違えば null（＝復元しない）。 */
+export function fromUnknown(data: unknown): InvestigatorState | null {
   if (!isRecord(data)) return null;
   const p = isRecord(data.profile) ? data.profile : {};
   return {
@@ -249,6 +242,16 @@ export function parse(json: string | null): InvestigatorState | null {
     occ: strMap(data.occ),
     interest: strMap(data.interest),
   };
+}
+
+/** 保存文字列を状態へ。壊れていれば null（＝復元しない）。 */
+export function parse(json: string | null): InvestigatorState | null {
+  if (!json) return null;
+  try {
+    return fromUnknown(JSON.parse(json));
+  } catch {
+    return null;
+  }
 }
 
 export type { AbilityKey, Abilities };
